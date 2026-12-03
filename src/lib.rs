@@ -3,7 +3,11 @@
 //! Primary use case for this crate is to determine if a UDP packet was sent to a unicast, broadcast or multicast IP address.
 //!
 //! Library implements a cross-platform wrapper [`crate::PktInfoUdpSocket`] around [`socket2::Socket`] which returns data extracted from
-//! the IP_PKTINFO and IPV6_PKTINFO control messages. Compatible with Windows, Linux and macOS.
+//! the IP_PKTINFO and IPV6_PKTINFO control messages.
+//!
+//! Supports Windows, Linux, macOS, FreeBSD and illumos, which are tested in CI, as well as
+//! NetBSD, OpenBSD and DragonFly BSD. On FreeBSD, OpenBSD and DragonFly BSD, which have no
+//! IP_PKTINFO, IPv4 packet info is read from the IP_RECVDSTADDR and IP_RECVIF control messages.
 //!
 //! # Examples
 //!
@@ -42,6 +46,26 @@ pub use win::*;
 mod unix;
 #[cfg(not(windows))]
 pub use unix::*;
+
+/// Buffer for control (ancillary) messages, aligned for the platform's control-message
+/// header (`cmsghdr`/`WSACMSGHDR`), whose alignment is at most 8 bytes. Packet info needs
+/// well under 100 bytes; the spare room avoids truncating it if other control messages
+/// are enabled on the socket.
+#[repr(C, align(8))]
+struct ControlBuffer([u8; 256]);
+
+impl ControlBuffer {
+    fn new() -> Self {
+        ControlBuffer([0; 256])
+    }
+}
+
+/// The error `recv` returns when the OS reports a receive with no datagram: macOS with a
+/// zero-length buffer before a datagram arrives, or after the socket is shut down for
+/// reading (Windows `WSAESHUTDOWN`).
+fn no_datagram_error() -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::WouldBlock, "No datagram received")
+}
 
 /// Source, destination and receiving interface of a UDP datagram.
 #[derive(Debug, Clone)]

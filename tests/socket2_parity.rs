@@ -146,11 +146,19 @@ fn run(domain: Domain, payload: &[u8], buf_len: usize) {
         reference,
         pktinfo
     );
-    // Every case here sends a datagram, so socket2 must receive it. Otherwise both sockets
-    // could time out identically and the comparison would pass without receiving anything.
+    // Every case here sends a datagram, so socket2's receive must not time out. Otherwise
+    // both sockets could time out identically and the comparison would pass without
+    // receiving anything. (Other errors are legitimate: on Windows, a datagram larger than
+    // the buffer gives WSAEMSGSIZE.)
     assert!(
-        matches!(reference, Outcome::Ok { .. }),
-        "socket2 reference receive failed: {:?}",
+        !matches!(
+            reference,
+            Outcome::Err {
+                kind: io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut,
+                ..
+            }
+        ),
+        "socket2 reference receive timed out, no datagram arrived: {:?}",
         reference
     );
     assert_eq!(pktinfo, reference);

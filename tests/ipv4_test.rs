@@ -15,14 +15,27 @@ fn ipv4_test() -> io::Result<()> {
     };
 
     println!(
-        "Testing using network interface index {}, ip {}",
-        interface.index, local_ip
+        "Testing using network interface {} (index {}), ip {}",
+        interface.name, interface.index, local_ip
     );
 
     let port = 8000;
     let multicast_addr = Ipv4Addr::new(238, 10, 20, 31);
     let local_addr: SockAddr = SocketAddr::new(IpAddr::V4(local_ip), port).into();
-    let broadcast_socket_addr: SockAddr = SocketAddr::new(Ipv4Addr::BROADCAST.into(), port).into();
+    // The test interface's subnet broadcast address. The limited broadcast address
+    // (255.255.255.255) isn't used: FreeBSD 14 routes it via the default gateway as
+    // unicast, so it never loops back to local sockets.
+    let broadcast_ip = interface
+        .addr
+        .iter()
+        .find_map(|a| match a {
+            network_interface::Addr::V4(v4) if v4.ip == local_ip => v4
+                .netmask
+                .map(|mask| Ipv4Addr::from(u32::from(local_ip) | !u32::from(mask))),
+            _ => None,
+        })
+        .expect("test interface address has no netmask");
+    let broadcast_socket_addr: SockAddr = SocketAddr::new(broadcast_ip.into(), port).into();
     let multicast_socket_addr: SockAddr = SocketAddr::new(multicast_addr.into(), port).into();
 
     let mut buf = [0; 1024];
@@ -68,7 +81,7 @@ fn ipv4_test() -> io::Result<()> {
             "Broadcast packet received on interface index {} from src {} with destination ip {}",
             info.if_index, info.addr_src, info.addr_dst,
         );
-        assert_eq!(info.addr_dst, IpAddr::V4(Ipv4Addr::BROADCAST));
+        assert_eq!(info.addr_dst, IpAddr::V4(broadcast_ip));
     } else {
         println!(
             "Skipping broadcast check: interface {} is a loopback interface",

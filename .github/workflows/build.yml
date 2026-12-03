@@ -99,10 +99,5 @@ jobs:
             freebsd-version
             rustc --version
             ifconfig -a
-            netstat -rn -f inet6 | grep -E '^ff0' || true
             netstat -rn -f inet
-            # Packet filter state, to diagnose datagrams that never arrive.
-            sysctl net.inet.ip.fw.enable 2>/dev/null || true
-            pfctl -s info 2>/dev/null | head -3 || true
-            sysctl net.inet.ip.forwarding net.inet.udp.blackhole 2>/dev/null || true
             cargo test --no-fail-fast -- --nocapture

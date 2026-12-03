@@ -1,3 +1,5 @@
+mod common;
+
 use socket2::Domain;
 use socket_pktinfo::PktInfoUdpSocket;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
@@ -29,5 +31,9 @@ fn ipv4_loopback_packet_info() {
 
 #[test]
 fn ipv6_loopback_packet_info() {
+    if let Err(e) = UdpSocket::bind(SocketAddr::new(Ipv6Addr::LOCALHOST.into(), 0)) {
+        common::skip_ipv6(&format!("IPv6 loopback unavailable: {}", e));
+        return;
+    }
     check_loopback(Domain::IPV6, Ipv6Addr::LOCALHOST.into());
 }

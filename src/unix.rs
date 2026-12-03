@@ -5,7 +5,23 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::os::unix::io::{AsRawFd, RawFd};
 use std::{io, mem, ptr};
 
-#[cfg(not(any(target_os = "netbsd", target_os = "openbsd")))]
+// The cfgs on `InterfaceIndexOrAddress`, `*_multicast_v4_n` and `set_reuse_port` mirror
+// the platforms on which socket2 provides them.
+#[cfg(not(any(
+    target_os = "aix",
+    target_os = "cygwin",
+    target_os = "espidf",
+    target_os = "haiku",
+    target_os = "horizon",
+    target_os = "illumos",
+    target_os = "netbsd",
+    target_os = "nto",
+    target_os = "openbsd",
+    target_os = "redox",
+    target_os = "solaris",
+    target_os = "vita",
+    target_os = "wasi",
+)))]
 use socket2::InterfaceIndexOrAddress;
 use socket2::{Domain, Protocol, SockAddr, SockAddrStorage, Socket, Type};
 
@@ -97,6 +113,13 @@ impl PktInfoUdpSocket {
         self.socket.set_reuse_address(reuse)
     }
 
+    #[cfg(not(any(
+        target_os = "cygwin",
+        target_os = "illumos",
+        target_os = "nuttx",
+        target_os = "solaris",
+        target_os = "wasi",
+    )))]
     pub fn set_reuse_port(&self, reuse: bool) -> io::Result<()> {
         self.socket.set_reuse_port(reuse)
     }
@@ -110,7 +133,21 @@ impl PktInfoUdpSocket {
         self.socket.leave_multicast_v4(addr, interface)
     }
 
-    #[cfg(not(any(target_os = "netbsd", target_os = "openbsd")))]
+    #[cfg(not(any(
+        target_os = "aix",
+        target_os = "cygwin",
+        target_os = "espidf",
+        target_os = "haiku",
+        target_os = "horizon",
+        target_os = "illumos",
+        target_os = "netbsd",
+        target_os = "nto",
+        target_os = "openbsd",
+        target_os = "redox",
+        target_os = "solaris",
+        target_os = "vita",
+        target_os = "wasi",
+    )))]
     pub fn join_multicast_v4_n(
         &self,
         addr: &Ipv4Addr,
@@ -119,7 +156,21 @@ impl PktInfoUdpSocket {
         self.socket.join_multicast_v4_n(addr, interface)
     }
 
-    #[cfg(not(any(target_os = "netbsd", target_os = "openbsd")))]
+    #[cfg(not(any(
+        target_os = "aix",
+        target_os = "cygwin",
+        target_os = "espidf",
+        target_os = "haiku",
+        target_os = "horizon",
+        target_os = "illumos",
+        target_os = "netbsd",
+        target_os = "nto",
+        target_os = "openbsd",
+        target_os = "redox",
+        target_os = "solaris",
+        target_os = "vita",
+        target_os = "wasi",
+    )))]
     pub fn leave_multicast_v4_n(
         &self,
         addr: &Ipv4Addr,
@@ -219,12 +270,22 @@ impl PktInfoUdpSocket {
 
         let bytes_recv =
             unsafe { libc::recvmsg(self.socket.as_raw_fd(), &mut mhdr as *mut libc::msghdr, 0) };
-        if bytes_recv <= 0 {
+        // A zero-length datagram is valid, so only a negative result is an error.
+        if bytes_recv < 0 {
             return Err(Error::last_os_error());
         }
 
-        let len = addr_src.size_of();
-        let addr_src = unsafe { SockAddr::new(addr_src, len) }.as_socket().unwrap();
+        // With a zero-length `buf`, macOS can return 0 without waiting for a datagram,
+        // leaving the source address empty. Report that as no datagram received.
+        let addr_src = match unsafe { SockAddr::new(addr_src, mhdr.msg_namelen) }.as_socket() {
+            Some(addr) => addr,
+            None => {
+                return Err(Error::new(
+                    ErrorKind::WouldBlock,
+                    "No datagram received (recvmsg returned no source address)",
+                ))
+            }
+        };
 
         let mut header = if mhdr.msg_controllen > 0 {
             debug_assert!(!mhdr.msg_control.is_null());

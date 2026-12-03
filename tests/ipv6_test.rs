@@ -40,6 +40,7 @@ fn ipv6_test() -> io::Result<()> {
 
     let mut buf = [0; 8972];
     let socket = PktInfoUdpSocket::new(Domain::IPV6)?;
+    common::set_recv_timeout(&socket);
     socket.join_multicast_v6(&multicast_addr, interface.index)?;
     socket.set_multicast_loop_v6(true)?;
     socket.set_multicast_hops_v6(255)?;

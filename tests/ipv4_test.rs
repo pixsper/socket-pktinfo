@@ -27,6 +27,7 @@ fn ipv4_test() -> io::Result<()> {
 
     let mut buf = [0; 1024];
     let socket = PktInfoUdpSocket::new(Domain::IPV4)?;
+    common::set_recv_timeout(&socket);
     socket.set_reuse_address(true)?;
     socket.set_multicast_if_v4(&local_ip)?;
     socket.join_multicast_v4(&multicast_addr, &local_ip)?;

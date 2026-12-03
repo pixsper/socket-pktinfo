@@ -5,7 +5,23 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::os::unix::io::{AsRawFd, RawFd};
 use std::{io, mem, ptr};
 
-#[cfg(not(any(target_os = "netbsd", target_os = "openbsd")))]
+// The cfgs on `InterfaceIndexOrAddress`, `*_multicast_v4_n` and `set_reuse_port` mirror
+// the platforms on which socket2 provides them.
+#[cfg(not(any(
+    target_os = "aix",
+    target_os = "cygwin",
+    target_os = "espidf",
+    target_os = "haiku",
+    target_os = "horizon",
+    target_os = "illumos",
+    target_os = "netbsd",
+    target_os = "nto",
+    target_os = "openbsd",
+    target_os = "redox",
+    target_os = "solaris",
+    target_os = "vita",
+    target_os = "wasi",
+)))]
 use socket2::InterfaceIndexOrAddress;
 use socket2::{Domain, Protocol, SockAddr, SockAddrStorage, Socket, Type};
 
@@ -106,6 +122,13 @@ impl PktInfoUdpSocket {
         self.socket.set_reuse_address(reuse)
     }
 
+    #[cfg(not(any(
+        target_os = "cygwin",
+        target_os = "illumos",
+        target_os = "nuttx",
+        target_os = "solaris",
+        target_os = "wasi",
+    )))]
     pub fn set_reuse_port(&self, reuse: bool) -> io::Result<()> {
         self.socket.set_reuse_port(reuse)
     }
@@ -119,7 +142,21 @@ impl PktInfoUdpSocket {
         self.socket.leave_multicast_v4(addr, interface)
     }
 
-    #[cfg(not(any(target_os = "netbsd", target_os = "openbsd")))]
+    #[cfg(not(any(
+        target_os = "aix",
+        target_os = "cygwin",
+        target_os = "espidf",
+        target_os = "haiku",
+        target_os = "horizon",
+        target_os = "illumos",
+        target_os = "netbsd",
+        target_os = "nto",
+        target_os = "openbsd",
+        target_os = "redox",
+        target_os = "solaris",
+        target_os = "vita",
+        target_os = "wasi",
+    )))]
     pub fn join_multicast_v4_n(
         &self,
         addr: &Ipv4Addr,
@@ -128,7 +165,21 @@ impl PktInfoUdpSocket {
         self.socket.join_multicast_v4_n(addr, interface)
     }
 
-    #[cfg(not(any(target_os = "netbsd", target_os = "openbsd")))]
+    #[cfg(not(any(
+        target_os = "aix",
+        target_os = "cygwin",
+        target_os = "espidf",
+        target_os = "haiku",
+        target_os = "horizon",
+        target_os = "illumos",
+        target_os = "netbsd",
+        target_os = "nto",
+        target_os = "openbsd",
+        target_os = "redox",
+        target_os = "solaris",
+        target_os = "vita",
+        target_os = "wasi",
+    )))]
     pub fn leave_multicast_v4_n(
         &self,
         addr: &Ipv4Addr,

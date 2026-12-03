@@ -28,3 +28,34 @@ jobs:
         run: cargo build
       - name: Run clippy and fail if any warnings
         run: cargo clippy -- -D warnings
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    env:
+      # Fail, rather than skip, the IPv6 tests if the runner has no usable IPv6.
+      SOCKET_PKTINFO_REQUIRE_IPV6: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Set up IPv6 test interface (Linux)
+        if: runner.os == 'Linux'
+        # A dummy interface with a fixed ULA address gives the IPv6 test a deterministic,
+        # multicast-capable interface independent of the runner's network.
+        run: |
+          sudo sysctl -w net.ipv6.conf.all.disable_ipv6=0 net.ipv6.conf.default.disable_ipv6=0 net.ipv6.conf.lo.disable_ipv6=0
+          sudo ip link add dummy0 type dummy
+          sudo ip link set dummy0 multicast on up
+          sudo ip -6 addr add fd00:5afe::1/64 dev dummy0 nodad
+          echo "SOCKET_PKTINFO_TEST_IFACE_V6=dummy0" >> "$GITHUB_ENV"
+          ip -6 addr show
+      - name: Show IPv6 interfaces (macOS)
+        if: runner.os == 'macOS'
+        run: ifconfig | grep -E '^[a-z]|inet6'
+      - name: Show IPv6 interfaces (Windows)
+        if: runner.os == 'Windows'
+        run: Get-NetIPAddress -AddressFamily IPv6 | Format-Table InterfaceIndex, InterfaceAlias, IPAddress
+      - name: Run tests
+        run: cargo test --no-fail-fast -- --nocapture

@@ -1,6 +1,8 @@
 //! Checks that `PktInfoUdpSocket::recv` behaves the same as `socket2::Socket::recv_from`
 //! for edge cases (empty datagrams, truncation, would-block), on IPv4 and IPv6 loopback.
 
+mod common;
+
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 use socket_pktinfo::PktInfoUdpSocket;
 use std::io;
@@ -113,7 +115,7 @@ fn run(domain: Domain, payload: &[u8], buf_len: usize) {
     let p = match pair(domain) {
         Ok(p) => p,
         Err(e) if domain == Domain::IPV6 => {
-            eprintln!("skipping IPv6 parity test, loopback unavailable: {e}");
+            common::skip_ipv6(&format!("IPv6 loopback unavailable: {}", e));
             return;
         }
         Err(e) => panic!("socket setup failed: {}", e),

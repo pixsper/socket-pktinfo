@@ -1,82 +1,78 @@
-use network_interface::{NetworkInterface, NetworkInterfaceConfig};
+mod common;
+
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 use socket_pktinfo::PktInfoUdpSocket;
 use std::io;
 use std::net::{IpAddr, Ipv6Addr, SocketAddr, SocketAddrV6};
-use std::str::FromStr;
 
+/// Receives unicast and multicast IPv6 datagrams on a specific interface and checks the
+/// destination address and interface index reported in `PktInfo`.
 #[test]
 fn ipv6_test() -> io::Result<()> {
-    let mut interfaces = NetworkInterface::show().unwrap();
-    interfaces.sort_by(|a, b| a.index.cmp(&b.index));
-
-    let interface = interfaces
-        .into_iter()
-        .find(|n| {
-            !n.addr.iter().any(|a| a.ip().is_loopback()) && n.addr.iter().any(|a| a.ip().is_ipv6())
-        })
-        .expect("Can't run test without any IPv6 network interfaces");
-
-    let local_ip = interface
-        .addr
-        .iter()
-        .find(|a| a.ip().is_ipv6())
-        .unwrap()
-        .ip();
+    let Some((interface, IpAddr::V6(local_ip))) =
+        common::test_interface(common::TEST_IFACE_V6_VAR, |ip| ip.is_ipv6())
+    else {
+        common::skip_ipv6("no non-loopback interface with an IPv6 address");
+        return Ok(());
+    };
 
     println!(
-        "Testing using network interface index {}, ip {}",
-        interface.index, local_ip
+        "Testing using network interface {} (index {}), ip {}",
+        interface.name, interface.index, local_ip
     );
 
-    let port = 8000;
-    let multicast_addr = Ipv6Addr::from_str("ff12::1").unwrap();
-    let IpAddr::V6(local_ipv6) = local_ip else {
-        panic!("Expected IPv6");
+    // Link-local addresses need the interface as scope id; others must not have one.
+    let scope_id = if local_ip.segments()[0] & 0xffc0 == 0xfe80 {
+        interface.index
+    } else {
+        0
     };
-    let local_addr: SockAddr = SocketAddrV6::new(local_ipv6, port, 0, interface.index).into();
-    let multicast_socket_addr: SockAddr = SocketAddr::new(multicast_addr.into(), port).into();
+
+    // Transient, link-local scope group: never routed beyond the test interface's link.
+    let multicast_addr: Ipv6Addr = "ff12::5afe".parse().unwrap();
 
     let mut buf = [0; 8972];
     let socket = PktInfoUdpSocket::new(Domain::IPV6)?;
-    socket.set_reuse_address(true)?;
     socket.join_multicast_v6(&multicast_addr, interface.index)?;
     socket.set_multicast_loop_v6(true)?;
     socket.set_multicast_hops_v6(255)?;
-    socket.bind(&local_addr)?;
+    // Bind to the unspecified address: Linux and the BSDs only deliver multicast to
+    // sockets bound to the group or wildcard address, not to a unicast address.
+    socket.bind(&SocketAddr::new(Ipv6Addr::UNSPECIFIED.into(), 0).into())?;
+    let port = socket.try_clone_std()?.local_addr()?.port();
 
-    let std_udp_socket = socket.try_clone_std()?;
-    assert_eq!(
-        std_udp_socket.local_addr()?,
-        local_addr.as_socket().unwrap()
-    );
+    let local_addr: SockAddr = SocketAddrV6::new(local_ip, port, 0, scope_id).into();
+    let multicast_socket_addr: SockAddr =
+        SocketAddrV6::new(multicast_addr, port, 0, interface.index).into();
 
     {
         let output_socket = Socket::new(Domain::IPV6, Type::DGRAM, Some(Protocol::UDP))?;
-        let data = "Hello";
-        output_socket.send_to(data.as_bytes(), &local_addr)?;
+        output_socket.send_to(b"Hello", &local_addr)?;
     }
 
-    let (_, info) = socket.recv(&mut buf)?;
+    let (len, info) = socket.recv(&mut buf)?;
     println!(
         "Unicast packet received on interface index {} from src {} with destination ip {}",
         info.if_index, info.addr_src, info.addr_dst
     );
+    assert_eq!(&buf[..len], b"Hello");
+    assert_eq!(info.addr_dst, IpAddr::V6(local_ip));
 
     {
         let output_socket = Socket::new(Domain::IPV6, Type::DGRAM, Some(Protocol::UDP))?;
         output_socket.set_multicast_if_v6(interface.index)?;
         output_socket.set_multicast_loop_v6(true)?;
-        let data = "Hello";
-        output_socket.send_to(data.as_bytes(), &multicast_socket_addr)?;
+        output_socket.send_to(b"Hello", &multicast_socket_addr)?;
     }
 
-    let (_, info) = socket.recv(&mut buf)?;
+    let (len, info) = socket.recv(&mut buf)?;
     println!(
         "Multicast packet received on interface index {} from src {} with destination ip {}",
         info.if_index, info.addr_src, info.addr_dst,
     );
-    assert!(info.if_index != 0);
+    assert_eq!(&buf[..len], b"Hello");
+    assert_eq!(info.addr_dst, IpAddr::V6(multicast_addr));
+    assert_eq!(info.if_index, u64::from(interface.index));
 
     Ok(())
 }

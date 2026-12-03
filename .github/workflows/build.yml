@@ -59,6 +59,7 @@ jobs:
           echo "SOCKET_PKTINFO_TEST_IFACE_V4=lo0" >> "$GITHUB_ENV"
           echo "SOCKET_PKTINFO_TEST_IFACE_V6=lo0" >> "$GITHUB_ENV"
           ifconfig lo0
+          netstat -rn -f inet6 | grep -E '^ff0'
       - name: Show IPv6 interfaces (Windows)
         if: runner.os == 'Windows'
         run: Get-NetIPAddress -AddressFamily IPv6 | Format-Table InterfaceIndex, InterfaceAlias, IPAddress

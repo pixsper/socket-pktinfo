@@ -28,8 +28,11 @@ fn ipv6_test() -> io::Result<()> {
         0
     };
 
-    // Transient, link-local scope group: never routed beyond the test interface's link.
-    let multicast_addr: Ipv6Addr = "ff12::5afe".parse().unwrap();
+    // Link-local scope group, so it never leaves the test interface's link. It is in
+    // ff02::/16 because macOS only installs per-interface multicast routes for ff01::/16
+    // and ff02::/16; sending to other link-local groups (such as ff12::) fails there with
+    // EHOSTUNREACH.
+    let multicast_addr: Ipv6Addr = "ff02::5afe".parse().unwrap();
 
     let mut buf = [0; 8972];
     let socket = PktInfoUdpSocket::new(Domain::IPV6)?;

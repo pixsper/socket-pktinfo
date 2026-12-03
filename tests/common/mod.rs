@@ -1,7 +1,9 @@
 //! Helpers shared by the integration tests.
 #![allow(dead_code)]
 
+#[cfg(not(target_os = "illumos"))]
 use network_interface::{NetworkInterface, NetworkInterfaceConfig};
+#[cfg(not(target_os = "illumos"))]
 use std::net::IpAddr;
 
 /// When set (to anything but `0`), IPv6 tests fail instead of being skipped if IPv6 is
@@ -58,6 +60,7 @@ pub fn skip_ipv6(reason: &str) {
 /// Returns the interface to test with and its first address matching `want`, or `None` if
 /// no suitable interface exists. If the environment variable `iface_var` is set, the
 /// interface with that name is used instead of the first non-loopback match.
+#[cfg(not(target_os = "illumos"))]
 pub fn test_interface(
     iface_var: &str,
     want: impl Fn(&IpAddr) -> bool,

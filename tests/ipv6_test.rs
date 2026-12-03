@@ -1,3 +1,6 @@
+// The network-interface dev-dependency does not build on illumos (see Cargo.toml).
+#![cfg(not(target_os = "illumos"))]
+
 mod common;
 
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};

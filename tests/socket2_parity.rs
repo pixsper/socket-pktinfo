@@ -54,8 +54,10 @@ fn pair(domain: Domain) -> io::Result<Pair> {
     let bind: SockAddr = SocketAddr::new(loopback(domain), 0).into();
 
     let reference = Socket::new(domain, Type::DGRAM, Some(Protocol::UDP))?;
+    reference.set_read_timeout(Some(common::RECV_TIMEOUT))?;
     reference.bind(&bind)?;
     let pktinfo = PktInfoUdpSocket::new(domain)?;
+    common::set_recv_timeout(&pktinfo);
     pktinfo.bind(&bind)?;
     let sender = Socket::new(domain, Type::DGRAM, Some(Protocol::UDP))?;
     sender.bind(&bind)?;

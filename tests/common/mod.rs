@@ -29,6 +29,17 @@ pub fn skip_v6_multicast() -> bool {
     flag_set(SKIP_V6_MULTICAST_VAR)
 }
 
+/// Read timeout for test sockets, so a lost datagram fails the test instead of hanging it.
+pub const RECV_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Sets [`RECV_TIMEOUT`] on `socket`.
+pub fn set_recv_timeout(socket: &socket_pktinfo::PktInfoUdpSocket) {
+    socket
+        .try_clone_std()
+        .and_then(|s| s.set_read_timeout(Some(RECV_TIMEOUT)))
+        .expect("failed to set read timeout");
+}
+
 pub fn ipv6_required() -> bool {
     flag_set(REQUIRE_IPV6_VAR)
 }

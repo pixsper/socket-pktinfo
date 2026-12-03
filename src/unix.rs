@@ -1,7 +1,7 @@
 use std::fmt::{Debug, Formatter};
 use std::io::{Error, ErrorKind, IoSliceMut};
 use std::mem::MaybeUninit;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::os::unix::io::{AsRawFd, RawFd};
 use std::{io, mem, ptr};
 
@@ -49,15 +49,6 @@ where
     } else {
         Err(Error::last_os_error())
     }
-}
-
-fn unspecified_socket_addr(domain: Domain) -> SocketAddr {
-    let ip = if domain == Domain::IPV6 {
-        IpAddr::V6(Ipv6Addr::UNSPECIFIED)
-    } else {
-        IpAddr::V4(Ipv4Addr::UNSPECIFIED)
-    };
-    SocketAddr::new(ip, 0)
 }
 
 //
@@ -285,11 +276,16 @@ impl PktInfoUdpSocket {
         }
 
         // With a zero-length `buf`, macOS can return 0 without waiting for a datagram,
-        // leaving the source address empty and no control messages. Don't panic here: the
-        // missing PKTINFO below then makes this a `NotFound` error.
-        let addr_src = unsafe { SockAddr::new(addr_src, mhdr.msg_namelen) }
-            .as_socket()
-            .unwrap_or_else(|| unspecified_socket_addr(self.domain));
+        // leaving the source address empty. Report that as no datagram received.
+        let addr_src = match unsafe { SockAddr::new(addr_src, mhdr.msg_namelen) }.as_socket() {
+            Some(addr) => addr,
+            None => {
+                return Err(Error::new(
+                    ErrorKind::WouldBlock,
+                    "No datagram received (recvmsg returned no source address)",
+                ))
+            }
+        };
 
         let mut header = if mhdr.msg_controllen > 0 {
             debug_assert!(!mhdr.msg_control.is_null());

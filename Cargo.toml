@@ -1,6 +1,6 @@
 [package]
 name = "socket-pktinfo"
-version = "0.4.2"
+version = "0.4.3"
 authors = ["pixsperdavid <david@pixsper.com>"]
 edition = "2018"
 rust-version = "1.71.0"
@@ -11,6 +11,7 @@ repository = "https://github.com/pixsper/socket-pktinfo"
 documentation = "https://docs.rs/socket-pktinfo"
 keywords = ["sockets", "udp", "ip_pktinfo", "multicast"]
 categories = ["network-programming"]
+exclude = [".github", ".idea"]
 description = "Small library to allow cross-platform handling of IP_PKTINFO and IPV6_PKTINFO with socket2 crate"
 
 [dependencies.socket2]

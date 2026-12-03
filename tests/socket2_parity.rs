@@ -146,6 +146,13 @@ fn run(domain: Domain, payload: &[u8], buf_len: usize) {
         reference,
         pktinfo
     );
+    // Every case here sends a datagram, so socket2 must receive it. Otherwise both sockets
+    // could time out identically and the comparison would pass without receiving anything.
+    assert!(
+        matches!(reference, Outcome::Ok { .. }),
+        "socket2 reference receive failed: {:?}",
+        reference
+    );
     assert_eq!(pktinfo, reference);
 }
 

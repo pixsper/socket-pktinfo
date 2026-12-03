@@ -73,6 +73,7 @@ jobs:
     # GitHub has no FreeBSD runners, so run the tests in a FreeBSD VM. FreeBSD has its own
     # receive path (IP_RECVDSTADDR/IP_RECVIF instead of IP_PKTINFO) that no other job covers.
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -98,4 +99,9 @@ jobs:
             rustc --version
             ifconfig -a
             netstat -rn -f inet6 | grep -E '^ff0' || true
+            netstat -rn -f inet
+            # Packet filter state, to diagnose datagrams that never arrive.
+            sysctl net.inet.ip.fw.enable 2>/dev/null || true
+            pfctl -s info 2>/dev/null | head -3 || true
+            sysctl net.inet.ip.forwarding net.inet.udp.blackhole 2>/dev/null || true
             cargo test --no-fail-fast -- --nocapture

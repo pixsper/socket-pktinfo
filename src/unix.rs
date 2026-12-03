@@ -221,8 +221,9 @@ impl PktInfoUdpSocket {
             return Err(Error::last_os_error());
         }
 
-        // macOS leaves the source address empty when `buf` is zero-length; report the
-        // unspecified address then rather than failing, matching socket2's `recv_from`.
+        // With a zero-length `buf`, macOS can return 0 without waiting for a datagram,
+        // leaving the source address empty and no control messages. Don't panic here: the
+        // missing PKTINFO below then makes this a `NotFound` error.
         let addr_src = unsafe { SockAddr::new(addr_src, mhdr.msg_namelen) }
             .as_socket()
             .unwrap_or_else(|| unspecified_socket_addr(self.domain));

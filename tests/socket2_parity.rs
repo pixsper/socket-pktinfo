@@ -42,14 +42,6 @@ struct Pair {
     pktinfo_addr: SockAddr,
 }
 
-fn unspecified(domain: Domain) -> IpAddr {
-    if domain == Domain::IPV4 {
-        Ipv4Addr::UNSPECIFIED.into()
-    } else {
-        Ipv6Addr::UNSPECIFIED.into()
-    }
-}
-
 fn loopback(domain: Domain) -> IpAddr {
     if domain == Domain::IPV4 {
         Ipv4Addr::LOCALHOST.into()
@@ -90,7 +82,21 @@ impl Pair {
         self.sender
             .send_to(payload, &self.pktinfo_addr)
             .expect("send to pktinfo");
+        self.wait_for_datagrams();
         (self.recv_reference(buf_len), self.recv_pktinfo(buf_len))
+    }
+
+    /// Blocks until both sockets have the datagram queued. On macOS, a receive into a
+    /// zero-length buffer returns immediately if nothing has arrived yet instead of
+    /// waiting, which would make the zero-length-buffer case racy. Peeking with a
+    /// non-empty buffer waits; its result is irrelevant (Windows reports `WSAEMSGSIZE`).
+    fn wait_for_datagrams(&self) {
+        let _ = self.reference.peek_from(&mut [MaybeUninit::uninit(); 1]);
+        let _ = self
+            .pktinfo
+            .try_clone_std()
+            .expect("clone pktinfo socket")
+            .peek_from(&mut [0u8; 1]);
     }
 
     fn recv_reference(&self, buf_len: usize) -> Outcome {
@@ -98,11 +104,7 @@ impl Pair {
         let r = self.reference.recv_from(&mut buf);
         outcome_of(r, |(len, src)| Outcome::Ok {
             len,
-            // macOS reports no sender for a zero-length buffer; PktInfoUdpSocket maps that
-            // to the unspecified address.
-            src: src
-                .as_socket()
-                .unwrap_or_else(|| SocketAddr::new(unspecified(self.domain), 0)),
+            src: src.as_socket().expect("inet source address"),
             data: buf[..len]
                 .iter()
                 .map(|b| unsafe { b.assume_init() })

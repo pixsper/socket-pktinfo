@@ -65,3 +65,34 @@ jobs:
         run: Get-NetIPAddress -AddressFamily IPv6 | Format-Table InterfaceIndex, InterfaceAlias, IPAddress
       - name: Run tests
         run: cargo test --no-fail-fast -- --nocapture
+
+  test-freebsd:
+    # GitHub has no FreeBSD runners, so run the tests in a FreeBSD VM. FreeBSD has its own
+    # receive path (IP_RECVDSTADDR/IP_RECVIF instead of IP_PKTINFO) that no other job covers.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Leading-part releases select the newest FreeBSD 14.x and 15.x images.
+        release: ["14", "15"]
+    name: test (freebsd-${{ matrix.release }})
+    env:
+      SOCKET_PKTINFO_REQUIRE_IPV6: 1
+      # The VM's network interface has no IPv6 address by default; lo0 has ::1 and
+      # supports multicast. IPv4 uses the VM's network interface, so broadcast is covered.
+      SOCKET_PKTINFO_TEST_IFACE_V6: lo0
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run tests in FreeBSD VM
+        uses: vmactions/freebsd-vm@v1
+        with:
+          release: ${{ matrix.release }}
+          envs: "SOCKET_PKTINFO_REQUIRE_IPV6 SOCKET_PKTINFO_TEST_IFACE_V6 CARGO_TERM_COLOR RUST_BACKTRACE"
+          copyback: false
+          prepare: pkg install -y rust
+          run: |
+            freebsd-version
+            rustc --version
+            ifconfig -a
+            netstat -rn -f inet6 | grep -E '^ff0' || true
+            cargo test --no-fail-fast -- --nocapture

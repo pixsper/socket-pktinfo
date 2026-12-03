@@ -28,5 +28,7 @@ features = [
 [target.'cfg(not(windows))'.dependencies.libc]
 version = "0.2.189"
 
-[dev-dependencies.network-interface]
+# network-interface 2.0.5 doesn't compile on illumos (it masks the u64 `ifa_flags` with a
+# u32), so the tests that need it (ipv4_test, ipv6_test) don't run there.
+[target.'cfg(not(target_os = "illumos"))'.dev-dependencies.network-interface]
 version = "2.0.5"

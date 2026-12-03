@@ -9,17 +9,22 @@ use windows_sys::core::{PCSTR, PSTR};
 use windows_sys::Win32::Networking::WinSock::{
     self, CMSGHDR, IN6_PKTINFO, IN_PKTINFO, IPPROTO_IP, IPPROTO_IPV6, IPV6_PKTINFO, IP_PKTINFO,
     LPFN_WSARECVMSG, LPWSAOVERLAPPED_COMPLETION_ROUTINE, SIO_GET_EXTENSION_FUNCTION_POINTER,
-    SOCKET, WSABUF, WSAID_WSARECVMSG, WSAMSG,
+    SOCKET, WSABUF, WSAESHUTDOWN, WSAID_WSARECVMSG, WSAMSG,
 };
 use windows_sys::Win32::System::IO::OVERLAPPED;
 
-use crate::PktInfo;
+use crate::{no_datagram_error, ControlBuffer, PktInfo};
 
-const CMSG_HEADER_SIZE: usize = mem::size_of::<CMSGHDR>();
-const PKTINFOV4_DATA_SIZE: usize = mem::size_of::<IN_PKTINFO>();
-const PKTINFOV6_DATA_SIZE: usize = mem::size_of::<IN6_PKTINFO>();
-const CONTROL_PKTINFOV4_BUFFER_SIZE: usize = CMSG_HEADER_SIZE + PKTINFOV4_DATA_SIZE;
-const CONTROL_PKTINFOV6_BUFFER_SIZE: usize = CMSG_HEADER_SIZE + PKTINFOV6_DATA_SIZE + 8;
+/// Alignment of control-message headers and data, as `WSA_CMSGHDR_ALIGN` and
+/// `WSA_CMSGDATA_ALIGN` in `ws2def.h` (8 bytes on 64-bit Windows, 4 on 32-bit).
+const CMSG_ALIGN: usize = mem::align_of::<usize>();
+
+const fn cmsg_align(len: usize) -> usize {
+    (len + CMSG_ALIGN - 1) & !(CMSG_ALIGN - 1)
+}
+
+/// Offset of a control message's data from its header (`WSA_CMSG_DATA`).
+const CMSG_DATA_OFFSET: usize = cmsg_align(mem::size_of::<CMSGHDR>());
 
 unsafe fn setsockopt<T>(socket: RawSocket, opt: i32, val: i32, payload: T) -> io::Result<()>
 where
@@ -35,10 +40,10 @@ where
 
 type WSARecvMsgExtension = unsafe extern "system" fn(
     s: SOCKET,
-    lpMsg: *mut WSAMSG,
-    lpdwNumberOfBytesRecvd: *mut u32,
-    lpOverlapped: *mut OVERLAPPED,
-    lpCompletionRoutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE,
+    msg: *mut WSAMSG,
+    bytes_received: *mut u32,
+    overlapped: *mut OVERLAPPED,
+    completion_routine: LPWSAOVERLAPPED_COMPLETION_ROUTINE,
 ) -> i32;
 
 fn locate_wsarecvmsg(socket: RawSocket) -> io::Result<WSARecvMsgExtension> {
@@ -59,7 +64,9 @@ fn locate_wsarecvmsg(socket: RawSocket) -> io::Result<WSARecvMsgExtension> {
         )
     };
     if r != 0 {
-        return Err(Error::last_os_error());
+        return Err(Error::from_raw_os_error(unsafe {
+            WinSock::WSAGetLastError()
+        }));
     }
 
     if mem::size_of::<LPFN_WSARECVMSG>() != byte_len as _ {
@@ -212,14 +219,10 @@ impl PktInfoUdpSocket {
             len: buf.len() as u32,
         };
 
-        let mut control_buffer = [0; CONTROL_PKTINFOV6_BUFFER_SIZE]; // Allocate the largest possible buffer
+        let mut control_buffer = ControlBuffer::new();
         let control = WSABUF {
-            buf: control_buffer.as_mut_ptr(),
-            len: match self.domain {
-                Domain::IPV4 => CONTROL_PKTINFOV4_BUFFER_SIZE as u32,
-                Domain::IPV6 => CONTROL_PKTINFOV6_BUFFER_SIZE as u32,
-                _ => unreachable!(),
-            },
+            buf: control_buffer.0.as_mut_ptr(),
+            len: mem::size_of_val(&control_buffer.0) as u32,
         };
 
         let mut addr = SockAddrStorage::zeroed();
@@ -233,65 +236,71 @@ impl PktInfoUdpSocket {
         };
 
         let mut read_bytes = 0;
-        let error_code = {
-            unsafe {
-                (self.wsarecvmsg)(
-                    self.socket.as_raw_socket() as _,
-                    &mut wsa_msg,
-                    &mut read_bytes,
-                    ptr::null_mut(),
-                    None,
-                )
-            }
+        let r = unsafe {
+            (self.wsarecvmsg)(
+                self.socket.as_raw_socket() as _,
+                &mut wsa_msg,
+                &mut read_bytes,
+                ptr::null_mut(),
+                None,
+            )
         };
 
-        if error_code != 0 {
-            return Err(io::Error::last_os_error());
+        if r != 0 {
+            let code = unsafe { WinSock::WSAGetLastError() };
+            // socket2 reports a receive on a socket shut down for reading as Ok(0). There
+            // is no datagram, and so no packet info, so report it as no datagram received.
+            if code == WSAESHUTDOWN {
+                return Err(no_datagram_error());
+            }
+            return Err(Error::from_raw_os_error(code));
         }
 
-        let len = addr.size_of();
-        let addr_src = unsafe { SockAddr::new(addr, len) }.as_socket().unwrap();
+        let addr_src = unsafe { SockAddr::new(addr, wsa_msg.namelen) }
+            .as_socket()
+            .ok_or_else(|| Error::new(ErrorKind::InvalidData, "Source address is not IP"))?;
 
-        let mut info: Option<PktInfo> = None;
+        // WSARecvMsg sets Control.len to the length of the control data it wrote.
+        let control_len = (wsa_msg.Control.len as usize).min(control_buffer.0.len());
+        let control_data = &control_buffer.0[..control_len];
 
-        if control.len as usize == CONTROL_PKTINFOV4_BUFFER_SIZE {
-            let cmsg_header: CMSGHDR = unsafe { ptr::read_unaligned(control.buf as *const _) };
-            if cmsg_header.cmsg_level == IPPROTO_IP && cmsg_header.cmsg_type == IP_PKTINFO {
-                let interface_info: IN_PKTINFO =
-                    unsafe { ptr::read_unaligned(control.buf.add(CMSG_HEADER_SIZE) as *const _) };
-
-                let addr_dst = IpAddr::V4(unsafe {
-                    Ipv4Addr::from(u32::from_be(interface_info.ipi_addr.S_un.S_addr))
-                });
-
-                info = Some(PktInfo {
-                    if_index: interface_info.ipi_ifindex as u64,
-                    addr_src,
-                    addr_dst,
-                })
-            }
-        } else if control.len as usize == CONTROL_PKTINFOV6_BUFFER_SIZE {
-            let cmsg_header: CMSGHDR = unsafe { ptr::read_unaligned(control.buf as *const _) };
-            if cmsg_header.cmsg_level == IPPROTO_IPV6 && cmsg_header.cmsg_type == IPV6_PKTINFO {
-                let interface_info: IN6_PKTINFO =
-                    unsafe { ptr::read_unaligned(control.buf.add(CMSG_HEADER_SIZE) as *const _) };
-
-                let addr_dst =
-                    IpAddr::V6(Ipv6Addr::from(unsafe { interface_info.ipi6_addr.u.Byte }));
-                info = Some(PktInfo {
-                    if_index: interface_info.ipi6_ifindex as u64,
-                    addr_src,
-                    addr_dst,
-                })
+        let mut addr_dst = None;
+        let mut if_index = 0;
+        for (level, kind, data) in ControlMessages::new(control_data) {
+            match (level, kind) {
+                (IPPROTO_IP, IP_PKTINFO) if data.len() >= mem::size_of::<IN_PKTINFO>() => {
+                    let info: IN_PKTINFO =
+                        unsafe { ptr::read_unaligned(data.as_ptr() as *const _) };
+                    addr_dst = Some(IpAddr::V4(Ipv4Addr::from(u32::from_be(unsafe {
+                        info.ipi_addr.S_un.S_addr
+                    }))));
+                    if_index = info.ipi_ifindex as u64;
+                    break;
+                }
+                (IPPROTO_IPV6, IPV6_PKTINFO) if data.len() >= mem::size_of::<IN6_PKTINFO>() => {
+                    let info: IN6_PKTINFO =
+                        unsafe { ptr::read_unaligned(data.as_ptr() as *const _) };
+                    addr_dst = Some(IpAddr::V6(Ipv6Addr::from(unsafe { info.ipi6_addr.u.Byte })));
+                    if_index = info.ipi6_ifindex as u64;
+                    break;
+                }
+                _ => {}
             }
         }
 
-        match info {
+        match addr_dst {
             None => Err(Error::new(
                 ErrorKind::NotFound,
                 "Failed to read PKTINFO from socket",
             )),
-            Some(info) => Ok((read_bytes as usize, info)),
+            Some(addr_dst) => Ok((
+                read_bytes as usize,
+                PktInfo {
+                    if_index,
+                    addr_src,
+                    addr_dst,
+                },
+            )),
         }
     }
 
@@ -300,5 +309,82 @@ impl PktInfoUdpSocket {
     /// This is useful to mix and match functionality from this crate with stdlib or other crates.
     pub fn try_clone_std(&self) -> io::Result<std::net::UdpSocket> {
         Ok(self.socket.try_clone()?.into())
+    }
+}
+
+/// Iterates over the control messages in a buffer filled by `WSARecvMsg`, following the
+/// `WSA_CMSG_FIRSTHDR`/`WSA_CMSG_NXTHDR` macros, yielding `(level, type, data)`. Stops at
+/// the first header that is truncated or claims more data than the buffer holds.
+struct ControlMessages<'a> {
+    buf: &'a [u8],
+    offset: usize,
+}
+
+impl<'a> ControlMessages<'a> {
+    fn new(buf: &'a [u8]) -> Self {
+        ControlMessages { buf, offset: 0 }
+    }
+}
+
+impl<'a> Iterator for ControlMessages<'a> {
+    type Item = (i32, i32, &'a [u8]);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let rest = self.buf.get(self.offset..)?;
+        if rest.len() < mem::size_of::<CMSGHDR>() {
+            return None;
+        }
+        let header: CMSGHDR = unsafe { ptr::read_unaligned(rest.as_ptr() as *const _) };
+        let cmsg_len = header.cmsg_len;
+        if cmsg_len < CMSG_DATA_OFFSET || cmsg_len > rest.len() {
+            self.offset = self.buf.len();
+            return None;
+        }
+        let data = &rest[CMSG_DATA_OFFSET..cmsg_len];
+        self.offset += cmsg_align(cmsg_len);
+        Some((header.cmsg_level, header.cmsg_type, data))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn push_cmsg(buf: &mut Vec<u8>, level: i32, kind: i32, data: &[u8]) {
+        let header = CMSGHDR {
+            cmsg_len: CMSG_DATA_OFFSET + data.len(),
+            cmsg_level: level,
+            cmsg_type: kind,
+        };
+        let start = buf.len();
+        buf.resize(start + CMSG_DATA_OFFSET, 0);
+        unsafe { ptr::write_unaligned(buf[start..].as_mut_ptr() as *mut CMSGHDR, header) };
+        buf.extend_from_slice(data);
+        buf.resize(start + cmsg_align(header.cmsg_len), 0);
+    }
+
+    #[test]
+    fn control_messages_walks_all_messages() {
+        let mut buf = Vec::new();
+        push_cmsg(&mut buf, 1, 2, &[0xAA; 3]);
+        push_cmsg(&mut buf, IPPROTO_IP, IP_PKTINFO, &[0xBB; 8]);
+        let messages: Vec<_> = ControlMessages::new(&buf).collect();
+        assert_eq!(
+            messages,
+            vec![
+                (1, 2, &[0xAA; 3][..]),
+                (IPPROTO_IP, IP_PKTINFO, &[0xBB; 8][..])
+            ]
+        );
+    }
+
+    #[test]
+    fn control_messages_stops_at_truncated_message() {
+        let mut buf = Vec::new();
+        push_cmsg(&mut buf, 1, 2, &[0xAA; 3]);
+        push_cmsg(&mut buf, IPPROTO_IP, IP_PKTINFO, &[0xBB; 8]);
+        buf.truncate(buf.len() - 1);
+        assert_eq!(ControlMessages::new(&buf).count(), 1);
+        assert_eq!(ControlMessages::new(&buf[..4]).count(), 0);
     }
 }

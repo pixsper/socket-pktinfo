@@ -101,3 +101,31 @@ jobs:
             ifconfig -a
             netstat -rn -f inet
             cargo test --no-fail-fast -- --nocapture
+
+  test-illumos:
+    # illumos has its own IP_PKTINFO semantics (IP_PKTINFO and IP_RECVPKTINFO share a value;
+    # the option's argument size selects which), so run the tests in an OmniOS VM.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    name: test (omnios)
+    env:
+      SOCKET_PKTINFO_REQUIRE_IPV6: 1
+      SOCKET_PKTINFO_TEST_IFACE_V6: lo0
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run tests in OmniOS VM
+        uses: vmactions/omnios-vm@v1
+        with:
+          envs: "SOCKET_PKTINFO_REQUIRE_IPV6 SOCKET_PKTINFO_TEST_IFACE_V6 CARGO_TERM_COLOR RUST_BACKTRACE"
+          copyback: false
+          prepare: |
+            pkg install developer/gcc14 web/curl || true
+            curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          run: |
+            . "$HOME/.cargo/env"
+            export CC=gcc
+            uname -a
+            rustc --version
+            ifconfig -a
+            netstat -rn -f inet
+            cargo test --no-fail-fast -- --nocapture

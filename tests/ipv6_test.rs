@@ -65,6 +65,14 @@ fn ipv6_test() -> io::Result<()> {
     assert_eq!(&buf[..len], b"Hello");
     assert_eq!(info.addr_dst, IpAddr::V6(local_ip));
 
+    if common::skip_v6_multicast() {
+        println!(
+            "Skipping IPv6 multicast check: {} is set",
+            common::SKIP_V6_MULTICAST_VAR
+        );
+        return Ok(());
+    }
+
     {
         let output_socket = Socket::new(Domain::IPV6, Type::DGRAM, Some(Protocol::UDP))?;
         output_socket.set_multicast_if_v6(interface.index)?;

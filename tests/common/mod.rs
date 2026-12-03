@@ -16,8 +16,21 @@ pub const TEST_IFACE_V4_VAR: &str = "SOCKET_PKTINFO_TEST_IFACE_V4";
 /// non-loopback interface with an IPv6 address is used.
 pub const TEST_IFACE_V6_VAR: &str = "SOCKET_PKTINFO_TEST_IFACE_V6";
 
+/// When set (to anything but `0`), the IPv6 test skips its multicast step. Only for
+/// environments that block IPv6 multicast, such as macOS CI runners, where Local Network
+/// privacy makes IPv6 multicast sends fail with EHOSTUNREACH even on loopback.
+pub const SKIP_V6_MULTICAST_VAR: &str = "SOCKET_PKTINFO_SKIP_V6_MULTICAST";
+
+fn flag_set(var: &str) -> bool {
+    std::env::var(var).is_ok_and(|v| !v.is_empty() && v != "0")
+}
+
+pub fn skip_v6_multicast() -> bool {
+    flag_set(SKIP_V6_MULTICAST_VAR)
+}
+
 pub fn ipv6_required() -> bool {
-    std::env::var(REQUIRE_IPV6_VAR).is_ok_and(|v| !v.is_empty() && v != "0")
+    flag_set(REQUIRE_IPV6_VAR)
 }
 
 /// Skips the current IPv6 test with `reason`, or panics if IPv6 testing is required.

@@ -28,11 +28,15 @@ fn ipv6_test() -> io::Result<()> {
         0
     };
 
-    // Link-local scope group, so it never leaves the test interface's link. It is in
-    // ff02::/16 because macOS only installs per-interface multicast routes for ff01::/16
-    // and ff02::/16; sending to other link-local groups (such as ff12::) fails there with
-    // EHOSTUNREACH.
-    let multicast_addr: Ipv6Addr = "ff02::5afe".parse().unwrap();
+    // Use the narrowest scope that suits the interface, so the group never leaves the
+    // host or its link: interface-local (ff01::) on loopback, link-local (ff02::)
+    // otherwise. macOS rejects link-local multicast on lo0 with EHOSTUNREACH, apparently
+    // because Local Network privacy treats it as local-network traffic.
+    let multicast_addr: Ipv6Addr = if local_ip.is_loopback() {
+        "ff01::5afe".parse().unwrap()
+    } else {
+        "ff02::5afe".parse().unwrap()
+    };
 
     let mut buf = [0; 8972];
     let socket = PktInfoUdpSocket::new(Domain::IPV6)?;

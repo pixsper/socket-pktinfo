@@ -51,9 +51,14 @@ jobs:
           sudo ip -6 addr add fd00:5afe::1/64 dev dummy0 nodad
           echo "SOCKET_PKTINFO_TEST_IFACE_V6=dummy0" >> "$GITHUB_ENV"
           ip -6 addr show
-      - name: Show IPv6 interfaces (macOS)
+      - name: Use loopback for interface tests (macOS)
         if: runner.os == 'macOS'
-        run: ifconfig | grep -E '^[a-z]|inet6'
+        # macOS Local Network privacy makes broadcast and multicast sends on real
+        # interfaces fail with EHOSTUNREACH for the runner; loopback is exempt.
+        run: |
+          echo "SOCKET_PKTINFO_TEST_IFACE_V4=lo0" >> "$GITHUB_ENV"
+          echo "SOCKET_PKTINFO_TEST_IFACE_V6=lo0" >> "$GITHUB_ENV"
+          ifconfig lo0
       - name: Show IPv6 interfaces (Windows)
         if: runner.os == 'Windows'
         run: Get-NetIPAddress -AddressFamily IPv6 | Format-Table InterfaceIndex, InterfaceAlias, IPAddress

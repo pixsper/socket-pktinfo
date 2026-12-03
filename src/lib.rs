@@ -48,7 +48,10 @@ pub use unix::*;
 pub struct PktInfo {
     /// Interface index
     pub if_index: u64,
-    /// Source address
+    /// Source address.
+    ///
+    /// On macOS this is the unspecified address (`0.0.0.0:0` or `[::]:0`) when `recv` is
+    /// called with a zero-length buffer, as the OS does not report the sender then.
     pub addr_src: std::net::SocketAddr,
     /// Header destination address
     pub addr_dst: std::net::IpAddr,

@@ -8,6 +8,10 @@ use std::net::IpAddr;
 /// unavailable. CI sets this so a runner without IPv6 can't produce a silent pass.
 pub const REQUIRE_IPV6_VAR: &str = "SOCKET_PKTINFO_REQUIRE_IPV6";
 
+/// Name of the network interface the IPv4 interface test should use. If unset, the first
+/// non-loopback interface with an IPv4 address is used.
+pub const TEST_IFACE_V4_VAR: &str = "SOCKET_PKTINFO_TEST_IFACE_V4";
+
 /// Name of the network interface the IPv6 interface test should use. If unset, the first
 /// non-loopback interface with an IPv6 address is used.
 pub const TEST_IFACE_V6_VAR: &str = "SOCKET_PKTINFO_TEST_IFACE_V6";

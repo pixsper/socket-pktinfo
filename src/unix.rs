@@ -1,7 +1,7 @@
 use std::fmt::{Debug, Formatter};
 use std::io::{Error, ErrorKind, IoSliceMut};
 use std::mem::MaybeUninit;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::os::unix::io::{AsRawFd, RawFd};
 use std::{io, mem, ptr};
 
@@ -31,6 +31,15 @@ where
     } else {
         Err(Error::last_os_error())
     }
+}
+
+fn unspecified_socket_addr(domain: Domain) -> SocketAddr {
+    let ip = if domain == Domain::IPV6 {
+        IpAddr::V6(Ipv6Addr::UNSPECIFIED)
+    } else {
+        IpAddr::V4(Ipv4Addr::UNSPECIFIED)
+    };
+    SocketAddr::new(ip, 0)
 }
 
 //
@@ -207,12 +216,16 @@ impl PktInfoUdpSocket {
 
         let bytes_recv =
             unsafe { libc::recvmsg(self.socket.as_raw_fd(), &mut mhdr as *mut libc::msghdr, 0) };
-        if bytes_recv <= 0 {
+        // A zero-length datagram is valid, so only a negative result is an error.
+        if bytes_recv < 0 {
             return Err(Error::last_os_error());
         }
 
-        let len = addr_src.size_of();
-        let addr_src = unsafe { SockAddr::new(addr_src, len) }.as_socket().unwrap();
+        // macOS leaves the source address empty when `buf` is zero-length; report the
+        // unspecified address then rather than failing, matching socket2's `recv_from`.
+        let addr_src = unsafe { SockAddr::new(addr_src, mhdr.msg_namelen) }
+            .as_socket()
+            .unwrap_or_else(|| unspecified_socket_addr(self.domain));
 
         let mut header = if mhdr.msg_controllen > 0 {
             debug_assert!(!mhdr.msg_control.is_null());

@@ -34,11 +34,20 @@ fn outcome_of<T>(r: io::Result<T>, f: impl FnOnce(T) -> Outcome) -> Outcome {
 }
 
 struct Pair {
+    domain: Domain,
     reference: Socket,
     pktinfo: PktInfoUdpSocket,
     sender: Socket,
     reference_addr: SockAddr,
     pktinfo_addr: SockAddr,
+}
+
+fn unspecified(domain: Domain) -> IpAddr {
+    if domain == Domain::IPV4 {
+        Ipv4Addr::UNSPECIFIED.into()
+    } else {
+        Ipv6Addr::UNSPECIFIED.into()
+    }
 }
 
 fn loopback(domain: Domain) -> IpAddr {
@@ -63,6 +72,7 @@ fn pair(domain: Domain) -> io::Result<Pair> {
     let pktinfo_addr = pktinfo.try_clone_std()?.local_addr()?.into();
 
     Ok(Pair {
+        domain,
         reference,
         pktinfo,
         sender,
@@ -88,7 +98,11 @@ impl Pair {
         let r = self.reference.recv_from(&mut buf);
         outcome_of(r, |(len, src)| Outcome::Ok {
             len,
-            src: src.as_socket().expect("inet source address"),
+            // macOS reports no sender for a zero-length buffer; PktInfoUdpSocket maps that
+            // to the unspecified address.
+            src: src
+                .as_socket()
+                .unwrap_or_else(|| SocketAddr::new(unspecified(self.domain), 0)),
             data: buf[..len]
                 .iter()
                 .map(|b| unsafe { b.assume_init() })
@@ -100,8 +114,7 @@ impl Pair {
         let mut buf = vec![0u8; buf_len];
         let r = self.pktinfo.recv(&mut buf);
         outcome_of(r, |(len, info)| {
-            // Sender and receiver share the loopback address, so the destination equals the source IP.
-            assert_eq!(info.addr_dst, info.addr_src.ip());
+            assert_eq!(info.addr_dst, loopback(self.domain));
             Outcome::Ok {
                 len,
                 src: info.addr_src,

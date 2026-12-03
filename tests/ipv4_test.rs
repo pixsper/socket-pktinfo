@@ -1,4 +1,5 @@
-use network_interface::{NetworkInterface, NetworkInterfaceConfig};
+mod common;
+
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 use socket_pktinfo::PktInfoUdpSocket;
 use std::io;
@@ -6,25 +7,11 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 #[test]
 fn ipv4_test() -> io::Result<()> {
-    let mut interfaces = NetworkInterface::show().unwrap();
-    interfaces.sort_by(|a, b| a.index.cmp(&b.index));
-
-    let interface = interfaces
-        .into_iter()
-        .find(|n| {
-            !n.addr.iter().any(|a| a.ip().is_loopback()) && n.addr.iter().any(|a| a.ip().is_ipv4())
-        })
-        .expect("Can't run test without any IPv4 network interfaces");
-
-    let local_ip = match interface
-        .addr
-        .iter()
-        .find(|a| a.ip().is_ipv4())
-        .unwrap()
-        .ip()
-    {
-        IpAddr::V4(ip) => ip,
-        IpAddr::V6(_) => unreachable!(),
+    let (interface, local_ip) =
+        common::test_interface(common::TEST_IFACE_V4_VAR, |ip| ip.is_ipv4())
+            .expect("Can't run test without any IPv4 network interfaces");
+    let IpAddr::V4(local_ip) = local_ip else {
+        unreachable!()
     };
 
     println!(
@@ -63,19 +50,30 @@ fn ipv4_test() -> io::Result<()> {
         "Unicast packet received on interface index {} from src {} with destination ip {}",
         info.if_index, info.addr_src, info.addr_dst,
     );
+    assert_eq!(info.addr_dst, IpAddr::V4(local_ip));
 
-    {
-        let output_socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
-        output_socket.set_broadcast(true)?;
-        let data = "Hello";
-        output_socket.send_to(data.as_bytes(), &broadcast_socket_addr)?;
+    // Loopback interfaces can't broadcast. macOS CI tests on loopback, as Local Network
+    // privacy blocks broadcast and multicast on real interfaces there.
+    if !local_ip.is_loopback() {
+        {
+            let output_socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+            output_socket.set_broadcast(true)?;
+            let data = "Hello";
+            output_socket.send_to(data.as_bytes(), &broadcast_socket_addr)?;
+        }
+
+        let (_, info) = socket.recv(&mut buf)?;
+        println!(
+            "Broadcast packet received on interface index {} from src {} with destination ip {}",
+            info.if_index, info.addr_src, info.addr_dst,
+        );
+        assert_eq!(info.addr_dst, IpAddr::V4(Ipv4Addr::BROADCAST));
+    } else {
+        println!(
+            "Skipping broadcast check: interface {} is a loopback interface",
+            interface.name
+        );
     }
-
-    let (_, info) = socket.recv(&mut buf)?;
-    println!(
-        "Broadcast packet received on interface index {} from src {} with destination ip {}",
-        info.if_index, info.addr_src, info.addr_dst,
-    );
 
     {
         let output_socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
@@ -90,6 +88,7 @@ fn ipv4_test() -> io::Result<()> {
         "Multicast packet received on interface index {} from src {} with destination ip {}",
         info.if_index, info.addr_src, info.addr_dst,
     );
+    assert_eq!(info.addr_dst, IpAddr::V4(multicast_addr));
 
     Ok(())
 }

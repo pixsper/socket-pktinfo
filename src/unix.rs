@@ -16,6 +16,7 @@ use std::{io, mem, ptr};
     target_os = "illumos",
     target_os = "netbsd",
     target_os = "nto",
+    target_os = "qnx",
     target_os = "openbsd",
     target_os = "redox",
     target_os = "solaris",
@@ -74,7 +75,13 @@ impl PktInfoUdpSocket {
         let socket = Socket::new(domain, Type::DGRAM, Some(Protocol::UDP))?;
 
         match domain {
-            #[cfg(any(target_os = "freebsd", target_os = "openbsd", target_os = "dragonfly"))]
+            #[cfg(any(
+                target_os = "freebsd",
+                target_os = "openbsd",
+                target_os = "dragonfly",
+                target_os = "qnx",
+                target_os = "nto"
+            ))]
             Domain::IPV4 => unsafe {
                 setsockopt(
                     socket.as_raw_fd(),
@@ -87,7 +94,9 @@ impl PktInfoUdpSocket {
             #[cfg(not(any(
                 target_os = "freebsd",
                 target_os = "openbsd",
-                target_os = "dragonfly"
+                target_os = "dragonfly",
+                target_os = "qnx",
+                target_os = "nto"
             )))]
             Domain::IPV4 => unsafe {
                 setsockopt(socket.as_raw_fd(), libc::IPPROTO_IP, libc::IP_PKTINFO, 1)?;
@@ -142,6 +151,7 @@ impl PktInfoUdpSocket {
         target_os = "illumos",
         target_os = "netbsd",
         target_os = "nto",
+        target_os = "qnx",
         target_os = "openbsd",
         target_os = "redox",
         target_os = "solaris",
@@ -165,6 +175,7 @@ impl PktInfoUdpSocket {
         target_os = "illumos",
         target_os = "netbsd",
         target_os = "nto",
+        target_os = "qnx",
         target_os = "openbsd",
         target_os = "redox",
         target_os = "solaris",
@@ -277,7 +288,9 @@ impl PktInfoUdpSocket {
                 #[cfg(not(any(
                     target_os = "freebsd",
                     target_os = "openbsd",
-                    target_os = "dragonfly"
+                    target_os = "dragonfly",
+                    target_os = "qnx",
+                    target_os = "nto"
                 )))]
                 (libc::IPPROTO_IP, libc::IP_PKTINFO) => {
                     let pktinfo = unsafe { ptr::read_unaligned(p as *const libc::in_pktinfo) };
@@ -286,12 +299,24 @@ impl PktInfoUdpSocket {
                         pktinfo.ipi_addr.s_addr,
                     ))));
                 }
-                #[cfg(any(target_os = "freebsd", target_os = "openbsd", target_os = "dragonfly"))]
+                #[cfg(any(
+                    target_os = "freebsd",
+                    target_os = "openbsd",
+                    target_os = "dragonfly",
+                    target_os = "qnx",
+                    target_os = "nto"
+                ))]
                 (libc::IPPROTO_IP, libc::IP_RECVDSTADDR) => {
                     let in_addr = unsafe { ptr::read_unaligned(p as *const libc::in_addr) };
                     addr_dst = Some(IpAddr::V4(Ipv4Addr::from(in_addr.s_addr.to_ne_bytes())));
                 }
-                #[cfg(any(target_os = "freebsd", target_os = "openbsd", target_os = "dragonfly"))]
+                #[cfg(any(
+                    target_os = "freebsd",
+                    target_os = "openbsd",
+                    target_os = "dragonfly",
+                    target_os = "qnx",
+                    target_os = "nto"
+                ))]
                 (libc::IPPROTO_IP, libc::IP_RECVIF) => {
                     let sockaddr = unsafe { ptr::read_unaligned(p as *const libc::sockaddr_dl) };
                     if_index = Some(sockaddr.sdl_index as u64);
